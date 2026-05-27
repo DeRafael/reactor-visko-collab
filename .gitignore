@@ -1,0 +1,32 @@
+# Python bytecode
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Editor / OS
+.DS_Store
+.idea/
+.vscode/
+
+# Build / packaging
+*.egg-info/
+build/
+dist/
+
+# --- Frontend (Next.js / pnpm) ---
+node_modules/
+.next/
+.turbo/
+out/
+*.tsbuildinfo
+next-env.d.ts
+
+# Frontend env files (secrets) — keep .env.example tracked
+.env
+.env.local
+.env*.local

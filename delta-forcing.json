@@ -1,0 +1,545 @@
+{
+    "openapi": "3.1.0",
+    "info": {
+        "title": "delta-forcing",
+        "version": "v0.0.0",
+        "description": ""
+    },
+    "x-reactor": {
+        "tracks": [
+            {
+                "name": "main_video",
+                "kind": "video",
+                "direction": "out"
+            }
+        ]
+    },
+    "paths": {
+        "/events/schedule_prompt": {
+            "post": {
+                "operationId": "schedule_prompt",
+                "summary": "Place a prompt on the timeline at a specific chunk. The prompt becomes the active scene description from `chunk` onward and stays active until a later scheduled prompt takes over. Calling this with `prompt=null` (or an empty string) at a chunk that has a scheduled entry removes that entry. Prompt encoding (UMT5) runs inside this handler so switches at runtime are instant. A prompt at `chunk=0` is required before `start` will succeed.",
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "prompt": {
+                                        "type": "string",
+                                        "default": "",
+                                        "description": "Natural-language scene description that should become active at the given chunk. Pass an empty string (or `null` over the wire) to remove the entry currently scheduled at that chunk."
+                                    },
+                                    "chunk": {
+                                        "type": "integer",
+                                        "default": 0,
+                                        "description": "Zero-based chunk index at which this prompt takes effect. `0` schedules the prompt for the very first chunk (i.e. the initial prompt). Each chunk decodes `num_frame_per_block * vae_temporal_scale` pixel frames; consult `chunk_complete` events for the running chunk index.",
+                                        "minimum": 0
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "202": {
+                        "description": "Event accepted"
+                    }
+                }
+            }
+        },
+        "/events/set_seed": {
+            "post": {
+                "operationId": "set_seed",
+                "summary": "Set the seed for the per-block noise sampler. Use `-1` for a freshly drawn random seed at `start`. Only valid before `start` \u2014 once generation is active the seed is locked, and calling this returns `command_error`. Reset first to change the seed mid-session.",
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "seed": {
+                                        "type": "integer",
+                                        "default": 0,
+                                        "description": "Integer seed, or `-1` to draw a fresh random seed when generation begins.",
+                                        "minimum": -1
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "202": {
+                        "description": "Event accepted"
+                    }
+                }
+            }
+        },
+        "/events/start": {
+            "post": {
+                "operationId": "start",
+                "summary": "Begin generating video on `main_video`. Requires that a prompt has been scheduled at `chunk=0` via `schedule_prompt` \u2014 otherwise the call is rejected with `command_error`. The current value of `seed` is captured at this moment and becomes the seed for the run; further `set_seed` calls are rejected until `reset`. Has no effect (also a `command_error`) if generation is already running.",
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {}
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "202": {
+                        "description": "Event accepted"
+                    }
+                }
+            }
+        },
+        "/events/pause": {
+            "post": {
+                "operationId": "pause",
+                "summary": "Pause generation after the current chunk completes. While paused no frames are emitted on `main_video`; clients can still call `schedule_prompt` (entries take effect on resume) and `reset`. Rejected with `command_error` if generation is not active or is already paused.",
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {}
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "202": {
+                        "description": "Event accepted"
+                    }
+                }
+            }
+        },
+        "/events/resume": {
+            "post": {
+                "operationId": "resume",
+                "summary": "Resume generation from the chunk at which `pause` was issued. Rejected with `command_error` if the session is not currently paused.",
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {}
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "202": {
+                        "description": "Event accepted"
+                    }
+                }
+            }
+        },
+        "/events/reset": {
+            "post": {
+                "operationId": "reset",
+                "summary": "Stop generation, tear down the model's KV / VAE caches, and return the session to the waiting state. Valid in any state (running, paused, or already waiting). After `reset` a new `start` is required to begin generating again. By default the prompt timeline is also wiped; pass `clear_schedule=false` to preserve it so the next run can replay the same schedule.",
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "clear_schedule": {
+                                        "type": "boolean",
+                                        "default": true,
+                                        "description": "If true (default), every entry in the prompt timeline is removed as part of the reset. If false, the schedule is kept verbatim and will drive the next `start`."
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "202": {
+                        "description": "Event accepted"
+                    }
+                }
+            }
+        }
+    },
+    "webhooks": {
+        "prompt_scheduled": {
+            "post": {
+                "operationId": "prompt_scheduled",
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "prompt": {
+                                        "type": "string",
+                                        "description": "The prompt text that will become active at the given chunk."
+                                    },
+                                    "chunk": {
+                                        "type": "integer",
+                                        "description": "Zero-based chunk index at which this prompt takes effect. Echoes the value the client passed to `schedule_prompt`. `state.scheduled_prompts` uses this same integer as its key."
+                                    }
+                                },
+                                "required": [
+                                    "prompt",
+                                    "chunk"
+                                ]
+                            }
+                        }
+                    }
+                },
+                "summary": "Emitted after ``schedule_prompt`` accepts a new entry."
+            }
+        },
+        "prompt_unscheduled": {
+            "post": {
+                "operationId": "prompt_unscheduled",
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "chunk": {
+                                        "type": "integer",
+                                        "description": "Chunk index whose scheduled prompt was removed."
+                                    }
+                                },
+                                "required": [
+                                    "chunk"
+                                ]
+                            }
+                        }
+                    }
+                },
+                "summary": "Emitted after ``schedule_prompt`` removes an existing entry."
+            }
+        },
+        "generation_started": {
+            "post": {
+                "operationId": "generation_started",
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "prompt": {
+                                        "type": "string",
+                                        "description": "The prompt active at video time 0."
+                                    },
+                                    "seed": {
+                                        "type": "integer",
+                                        "description": "The seed actually used for this run. Equal to the value of `seed` at the moment of `start`, or a freshly drawn random seed if `seed` was `-1`."
+                                    }
+                                },
+                                "required": [
+                                    "prompt",
+                                    "seed"
+                                ]
+                            }
+                        }
+                    }
+                },
+                "summary": "Emitted once when ``start`` succeeds and the model begins emitting frames."
+            }
+        },
+        "chunk_complete": {
+            "post": {
+                "operationId": "chunk_complete",
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "chunk_index": {
+                                        "type": "integer",
+                                        "description": "Zero-based index of the chunk that just completed."
+                                    },
+                                    "frames_emitted": {
+                                        "type": "integer",
+                                        "description": "Number of pixel frames emitted as part of this chunk. The first chunk emits one fewer frame than subsequent chunks because the causal VAE consumes its first latent as the sequence anchor."
+                                    },
+                                    "total_frames": {
+                                        "type": "integer",
+                                        "description": "Running total of pixel frames emitted on `main_video` since the last `reset` (or session connect), including this chunk."
+                                    },
+                                    "active_prompt": {
+                                        "anyOf": [
+                                            {
+                                                "type": "string"
+                                            },
+                                            {
+                                                "type": "null"
+                                            }
+                                        ],
+                                        "description": "Prompt that drove generation for this chunk."
+                                    }
+                                },
+                                "required": [
+                                    "chunk_index",
+                                    "frames_emitted",
+                                    "total_frames",
+                                    "active_prompt"
+                                ]
+                            }
+                        }
+                    }
+                },
+                "summary": "Emitted once per generated chunk, after the frames have been yielded."
+            }
+        },
+        "generation_paused": {
+            "post": {
+                "operationId": "generation_paused",
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "chunk_index": {
+                                        "type": "integer",
+                                        "description": "Index of the last completed chunk before pausing."
+                                    }
+                                },
+                                "required": [
+                                    "chunk_index"
+                                ]
+                            }
+                        }
+                    }
+                },
+                "summary": "Emitted in response to ``pause``, after the in-flight chunk completes."
+            }
+        },
+        "generation_resumed": {
+            "post": {
+                "operationId": "generation_resumed",
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "chunk_index": {
+                                        "type": "integer",
+                                        "description": "Index of the next chunk to be generated."
+                                    }
+                                },
+                                "required": [
+                                    "chunk_index"
+                                ]
+                            }
+                        }
+                    }
+                },
+                "summary": "Emitted in response to ``resume`` when leaving the paused state."
+            }
+        },
+        "generation_reset": {
+            "post": {
+                "operationId": "generation_reset",
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "cleared_schedule": {
+                                        "type": "boolean",
+                                        "description": "True when the prompt timeline was wiped as part of the reset; false when the schedule was preserved so the client can replay it on the next `start`."
+                                    }
+                                },
+                                "required": [
+                                    "cleared_schedule"
+                                ]
+                            }
+                        }
+                    }
+                },
+                "summary": "Emitted in response to ``reset`` once the inference loop has torn down."
+            }
+        },
+        "generation_complete": {
+            "post": {
+                "operationId": "generation_complete",
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "total_chunks": {
+                                        "type": "integer",
+                                        "description": "Number of chunks generated in the completed run. `0` when `reset` is called from a session that never started."
+                                    },
+                                    "total_frames": {
+                                        "type": "integer",
+                                        "description": "Total pixel frames emitted on `main_video` over the completed run."
+                                    }
+                                },
+                                "required": [
+                                    "total_chunks",
+                                    "total_frames"
+                                ]
+                            }
+                        }
+                    }
+                },
+                "summary": "Emitted whenever a run ends \u2014 for any reason."
+            }
+        },
+        "command_error": {
+            "post": {
+                "operationId": "command_error",
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "command": {
+                                        "type": "string",
+                                        "description": "Name of the command that was rejected."
+                                    },
+                                    "reason": {
+                                        "type": "string",
+                                        "description": "Human-readable explanation of why the command was rejected."
+                                    }
+                                },
+                                "required": [
+                                    "command",
+                                    "reason"
+                                ]
+                            }
+                        }
+                    }
+                },
+                "summary": "Emitted when a command is rejected because preconditions are not met."
+            }
+        },
+        "state": {
+            "post": {
+                "operationId": "state",
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "running": {
+                                        "type": "boolean",
+                                        "description": "True while the chunk loop is actively producing frames. Equivalent to `started and not paused`."
+                                    },
+                                    "started": {
+                                        "type": "boolean",
+                                        "description": "True once `start` has been accepted. Stays true while paused; reset to false by `reset`. Together with `paused` this distinguishes 'paused mid-run' from 'never started'."
+                                    },
+                                    "paused": {
+                                        "type": "boolean",
+                                        "description": "True while generation is paused via `pause`."
+                                    },
+                                    "current_chunk": {
+                                        "type": "integer",
+                                        "description": "Zero-based index of the chunk the model is currently working on. `0` for a fresh session or after `reset`."
+                                    },
+                                    "total_frames": {
+                                        "type": "integer",
+                                        "description": "Running total of pixel frames emitted on `main_video` since the last `reset` (or session connect). Resets to `0` on `reset`."
+                                    },
+                                    "current_prompt": {
+                                        "anyOf": [
+                                            {
+                                                "type": "string"
+                                            },
+                                            {
+                                                "type": "null"
+                                            }
+                                        ],
+                                        "description": "Prompt currently driving generation, or `null` if no prompt has been applied yet (e.g. before `start`)."
+                                    },
+                                    "scheduled_prompts": {
+                                        "type": "object",
+                                        "additionalProperties": {
+                                            "type": "string"
+                                        },
+                                        "description": "Full prompt timeline, keyed by the zero-based chunk index at which each prompt becomes active. Past entries (those with chunk <= `current_chunk`) stay in the map after they have been applied so clients can render the entire history. An entry only leaves the map when the client explicitly removes it via `schedule_prompt(prompt=\"\", chunk=N)` or wipes the schedule via `reset`."
+                                    },
+                                    "seed": {
+                                        "type": "integer",
+                                        "description": "Current value of the `seed` field. While generation is running this reflects the seed that was actually used at `start`; before `start` it reflects the next seed to be used."
+                                    }
+                                },
+                                "required": [
+                                    "running",
+                                    "started",
+                                    "paused",
+                                    "current_chunk",
+                                    "total_frames",
+                                    "current_prompt",
+                                    "scheduled_prompts",
+                                    "seed"
+                                ]
+                            }
+                        }
+                    }
+                },
+                "summary": "Snapshot of the session's observable state."
+            }
+        }
+    },
+    "components": {
+        "schemas": {
+            "ReactorUploadReference": {
+                "type": "object",
+                "format": "reactor-upload-reference",
+                "description": "Reference to a file uploaded via the Reactor presigned-URL protocol.",
+                "properties": {
+                    "upload_id": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "name": {
+                        "type": "string"
+                    },
+                    "mime_type": {
+                        "type": "string"
+                    },
+                    "size": {
+                        "type": "integer"
+                    }
+                },
+                "required": [
+                    "upload_id",
+                    "name",
+                    "mime_type",
+                    "size"
+                ]
+            }
+        }
+    }
+}

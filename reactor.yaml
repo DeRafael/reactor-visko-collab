@@ -1,0 +1,3 @@
+model: reactor_pipeline:DeltaForcingModel
+name: delta-forcing
+config: config.yml

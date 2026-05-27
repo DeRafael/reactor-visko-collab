@@ -1,0 +1,41 @@
+# Runtime-only dependencies for the Reactor port (reactor_pipeline.py +
+# its transitive imports through utils/, pipeline/, and wan/).
+#
+# This is a strict subset of requirements.txt — the training-only deps
+# (wandb, datasets, lmdb, onnx*, nvidia-pyindex, nvidia-tensorrt, pycuda,
+# torchao, dashscope, flask*, opencv, scikit-image, matplotlib, ...) are
+# omitted because they are never imported on the inference path. They
+# also tend to break `uv pip install` (nvidia-pyindex needs `pip` as a
+# build dep; tensorrt-cu13 has no pre-built wheels on most setups).
+#
+# Special-install dependencies — install these BEFORE running
+# `uv pip install -r requirements-runtime.txt`:
+#
+#   uv pip install torch==2.8.0 torchvision==0.23.0 \
+#       --index-url https://download.pytorch.org/whl/cu128
+#   uv pip install packaging
+#   uv pip install flash-attn==2.7.4.post1 --no-build-isolation
+#
+# The `packaging` line is needed because flash-attn's setup.py imports
+# it at build time but doesn't declare it as a build dependency, and
+# `--no-build-isolation` means uv won't auto-install it.
+
+# --- Core ML stack -----------------------------------------------------------
+diffusers==0.31.0
+transformers>=4.49.0
+tokenizers>=0.20.3
+accelerate>=1.1.1
+peft
+safetensors
+huggingface_hub[cli]
+
+# --- Math / I/O --------------------------------------------------------------
+einops
+omegaconf
+ftfy
+regex
+sentencepiece
+pydantic==2.10.6
+
+# --- Reactor runtime ---------------------------------------------------------
+reactor-runtime

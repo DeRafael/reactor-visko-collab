@@ -1,0 +1,80 @@
+# Delta-Forcing Reactor model configuration.
+# Mirrors configs/df_interactive_inference.yaml but split into config-time
+# vs runtime-controllable items: anything a client can change while the
+# session is live (prompts, seed, generation lifecycle) lives on
+# `DeltaForcingState`, not in this file.
+
+# --- Architecture ---------------------------------------------------------
+
+denoising_step_list: [1000, 750, 500, 250]
+warp_denoising_step: true
+num_frame_per_block: 3
+model_name: Wan2.1-T2V-1.3B
+model_kwargs:
+  local_attn_size: 12
+  timestep_shift: 5.0
+  sink_size: 3
+
+# --- Geometry -------------------------------------------------------------
+# Output resolution = latent_* * 8. Defaults match the original
+# interactive_inference.py setup (480 x 832).
+latent_height: 60
+latent_width: 104
+num_channels_latents: 16
+
+# --- Generation defaults --------------------------------------------------
+
+# Whether to keep KV cache across prompt switches.
+#
+# `true`  — sink tokens (frames 0..sink_size) survive the switch and
+#           keep encoding the OLD prompt's context. Transitions feel
+#           softer but the OLD prompt can periodically "echo" through
+#           later chunks because every query still attends to those
+#           sink tokens. This is the upstream default in
+#           `configs/df_interactive_inference.yaml` and what the model
+#           was tuned against.
+# `false` — KV / cross-attn caches are zeroed on switch and the recache
+#           rewrites sink positions with frames re-encoded under the
+#           NEW prompt. Transitions are sharper but generation has
+#           been observed to lose anchor-frame stability at very long
+#           horizons.
+#
+# Set to `true` to match upstream behaviour.
+global_sink: true
+context_noise: 0
+seed: 1            # initial value of `state.seed`; clients can override before `start`
+use_ema: false
+
+# --- Weights --------------------------------------------------------------
+# Paths are resolved relative to the working directory at runtime. Override
+# via `--model.<key>=<value>` when running `reactor run`.
+generator_ckpt: ckpt/generator.pt
+lora_ckpt: ckpt/lora.pt
+
+adapter:
+  type: lora
+  rank: 256
+  alpha: 256
+  dropout: 0.0
+  dtype: bfloat16
+  verbose: false
+
+# --- Hardware -------------------------------------------------------------
+device_id: 0
+dtype: bfloat16
+
+# --- Generation length -----------------------------------------------------
+# Hard cap on chunks generated per `start`. Matches upstream's implicit
+# cap of `num_output_frames / num_frame_per_block = 240 / 3 = 80` chunks
+# in `configs/df_interactive_inference.yaml` (≈60 s of video at 16 fps).
+#
+# Why a cap at all:
+#   * The temporal RoPE table is only precomputed for 1024 frame
+#     positions in upstream code, so anything past chunk 341 crashes.
+#   * The model was trained on horizons up to ~80 chunks; quality
+#     degrades beyond that horizon even before hitting the RoPE limit.
+#
+# When the cap is reached the model emits `generation_complete` and
+# returns the session to the waiting state. The client can then
+# `start` again (replays the schedule with a fresh run) or `reset`.
+max_chunks: 80
